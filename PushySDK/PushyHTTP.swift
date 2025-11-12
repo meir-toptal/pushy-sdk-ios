@@ -6,7 +6,7 @@
 //  Copyright © 2016 Pushy. All rights reserved.
 //
 
-import UIKit
+import Foundation
 
 public class PushyHTTP {
     static func postAsync(_ urlString : String, params : [String: Any], postCompleted: @escaping (Error?, [String:AnyObject]?) -> ()) {
@@ -31,12 +31,19 @@ public class PushyHTTP {
         
         // Fallback to default session config
         let config = URLSessionConfiguration.default
-        
+
         // Wait up to 10 seconds for local network access to be granted (Local Push Connectivity)
+        #if os(iOS)
         if #available(iOS 11.0, *) {
             config.waitsForConnectivity = true
             config.timeoutIntervalForResource = 10
         }
+        #elseif os(macOS)
+        if #available(macOS 10.13, *) {
+            config.waitsForConnectivity = true
+            config.timeoutIntervalForResource = 10
+        }
+        #endif
         
         // Execute request async
         let task = URLSession(configuration: config).dataTask(with: request, completionHandler: {data, response, error in

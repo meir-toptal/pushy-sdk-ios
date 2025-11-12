@@ -5,22 +5,35 @@
 //  Created by Pushy on 10/7/16.
 //  Copyright © 2016 Pushy. All rights reserved.
 //
+//  Modified to support macOS
 
+#if os(iOS)
 import UIKit
+public typealias PushyApplication = UIApplication
+public typealias PushyApplicationDelegate = UIApplicationDelegate
+public typealias PushyBackgroundFetchResult = UIBackgroundFetchResult
+#elseif os(macOS)
+import AppKit
+public typealias PushyApplication = NSApplication
+public typealias PushyApplicationDelegate = NSApplicationDelegate
+// macOS doesn't have UIBackgroundFetchResult, using Int instead for @objc compatibility
+public typealias PushyBackgroundFetchResult = Int
+#endif
+
 import UserNotifications
 
 public class Pushy : NSObject, UNUserNotificationCenterDelegate {
     public static var shared: Pushy?
-    
-    private var appDelegate: UIApplicationDelegate
-    private var application: UIApplication
+
+    private var appDelegate: PushyApplicationDelegate
+    private var application: PushyApplication
     private var registrationHandler: ((Error?, String) -> Void)?
-    private var notificationHandler: (([AnyHashable : Any], @escaping ((UIBackgroundFetchResult) -> Void)) -> Void)?
+    private var notificationHandler: (([AnyHashable : Any], @escaping ((PushyBackgroundFetchResult) -> Void)) -> Void)?
     private var notificationClickListener: (([AnyHashable : Any]) -> Void)?
     private var notificationOptions: Any?
     private var ignorePushPermissionDenial: Bool = false
-    
-    @objc public init(_ application: UIApplication) {
+
+    @objc public init(_ application: PushyApplication) {
         // Store application and app delegate for later
         self.application = application
         self.appDelegate = application.delegate!
@@ -35,7 +48,7 @@ public class Pushy : NSObject, UNUserNotificationCenterDelegate {
     }
     
     // Define a notification handler to invoke when device receives a notification
-    @objc public func setNotificationHandler(_ notificationHandler: @escaping ([AnyHashable : Any], @escaping ((UIBackgroundFetchResult) -> Void)) -> Void) {
+    @objc public func setNotificationHandler(_ notificationHandler: @escaping ([AnyHashable : Any], @escaping ((PushyBackgroundFetchResult) -> Void)) -> Void) {
         // Save the handler for later
         self.notificationHandler = notificationHandler
         
@@ -123,10 +136,12 @@ public class Pushy : NSObject, UNUserNotificationCenterDelegate {
         PushySwizzler.swizzleMethodImplementations(type(of: self.appDelegate), "application:didFailToRegisterForRemoteNotificationsWithError:")
         
         // Check if the user previously denied the push request dialog (and Pushy is registered)
+        #if os(iOS)
         if PushySettings.getString(PushySettings.pushyToken, userDefaultsOnly: true) != nil && UIApplication.shared.currentUserNotificationSettings?.types == [] && !self.ignorePushPermissionDenial {
             Pushy.shared?.registrationHandler?(PushyRegistrationException.Error("Please enable push notifications for this app in the iOS settings.", "PUSH_PERMISSION_DENIED"), "")
             return
         }
+        #endif
         
         // Validate APNs connectivity before attempting to register
         PushyAPNs.checkConnectivity({ (error) in
@@ -148,24 +163,26 @@ public class Pushy : NSObject, UNUserNotificationCenterDelegate {
     
     // Backwards-compatible method for requesting an APNs token from Apple
     @available(iOSApplicationExtension, unavailable)
-    private func requestAPNsToken(_ application: UIApplication) {
+    private func requestAPNsToken(_ application: PushyApplication) {
+        #if os(iOS)
         // iOS 10+ support
         if #available(iOS 10, *) {
             // Default iOS 10+ options
             var options: UNAuthorizationOptions = [UNAuthorizationOptions.badge, UNAuthorizationOptions.alert, UNAuthorizationOptions.sound]
-            
+
             // Custom options passed in?
             if let customOptions = notificationOptions {
                 options = customOptions as! UNAuthorizationOptions
             }
-            
+
             // Request authorization (show push dialog)
             UNUserNotificationCenter.current().requestAuthorization(options:options){ (granted, error) in
                 // Show error if user didn't grant permission
-                if !granted && !self.ignorePushPermissionDenial { Pushy.shared?.registrationHandler?(PushyRegistrationException.Error("Please enable push notifications for this app in the iOS settings.", "PUSH_PERMISSION_DENIED"), "")
+                if !granted && !self.ignorePushPermissionDenial {
+                    Pushy.shared?.registrationHandler?(PushyRegistrationException.Error("Please enable push notifications for this app in the iOS settings.", "PUSH_PERMISSION_DENIED"), "")
                     return
                 }
-                
+
                 // APNs enabled? (defaults to true)
                 if (PushySettings.getBoolean(PushySettings.pushyApns, true)) {
                     // Back to main thread, register with APNs
@@ -179,19 +196,52 @@ public class Pushy : NSObject, UNUserNotificationCenterDelegate {
                 }
             }
         }
-            // iOS 8 & 9 support
+        // iOS 8 & 9 support
         else if #available(iOS 8, *) {
             UIApplication.shared.registerUserNotificationSettings(UIUserNotificationSettings(types: [.badge, .sound, .alert], categories: nil))
             UIApplication.shared.registerForRemoteNotifications()
         }
-            // iOS 7 support
+        // iOS 7 support
         else {
             application.registerForRemoteNotifications(matching: [.badge, .sound, .alert])
         }
+        #elseif os(macOS)
+        // macOS 10.14+ support
+        if #available(macOS 10.14, *) {
+            // Default macOS options
+            var options: UNAuthorizationOptions = [UNAuthorizationOptions.badge, UNAuthorizationOptions.alert, UNAuthorizationOptions.sound]
+
+            // Custom options passed in?
+            if let customOptions = notificationOptions {
+                options = customOptions as! UNAuthorizationOptions
+            }
+
+            // Request authorization (show push dialog)
+            UNUserNotificationCenter.current().requestAuthorization(options:options){ (granted, error) in
+                // Show error if user didn't grant permission
+                if !granted && !self.ignorePushPermissionDenial {
+                    Pushy.shared?.registrationHandler?(PushyRegistrationException.Error("Please enable push notifications for this app in the system preferences.", "PUSH_PERMISSION_DENIED"), "")
+                    return
+                }
+
+                // APNs enabled? (defaults to true)
+                if (PushySettings.getBoolean(PushySettings.pushyApns, true)) {
+                    // Back to main thread, register with APNs
+                    DispatchQueue.main.async {
+                        application.registerForRemoteNotifications()
+                    }
+                }
+                else {
+                    // No APNs
+                    Pushy.shared?.registerPushyDevice(apnsToken: nil)
+                }
+            }
+        }
+        #endif
     }
     
     // Called automatically when APNs has assigned the device a unique token
-    @objc public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    @objc public func application(_ application: PushyApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         // Convert token to string
         let deviceTokenString = deviceToken.reduce("", {$0 + String(format: "%02X", $1)}).lowercased()
         
@@ -489,7 +539,7 @@ public class Pushy : NSObject, UNUserNotificationCenterDelegate {
         }
     }
     
-    public func invokeNotificationHandler(_ userInfo: [AnyHashable : Any], _ completionHandler: @escaping ((UIBackgroundFetchResult) -> Void)) {
+    public func invokeNotificationHandler(_ userInfo: [AnyHashable : Any], _ completionHandler: @escaping ((PushyBackgroundFetchResult) -> Void)) {
         // Avoid invoking handler twice for same payload
         if (isDuplicateNotification(userInfo)) {
             return print("Ignoring duplicate notification")
@@ -631,26 +681,33 @@ public class Pushy : NSObject, UNUserNotificationCenterDelegate {
     // Device registration check
     @available(iOSApplicationExtension, unavailable)
     @objc public func isRegistered() -> Bool {
+        #if os(iOS)
         // Check if APNs is registered
         if !UIApplication.shared.isRegisteredForRemoteNotifications {
             return false
         }
-        
+
         // Check if user turned off iOS notifications or denied push dialog
         if UIApplication.shared.currentUserNotificationSettings?.types == [] {
             return false
         }
-        
+        #elseif os(macOS)
+        // Check if APNs is registered on macOS
+        if !NSApplication.shared.isRegisteredForRemoteNotifications {
+            return false
+        }
+        #endif
+
         // Check if Pushy device token is assigned to current app instance
         if (PushySettings.getString(PushySettings.pushyToken, userDefaultsOnly: true) == nil) {
             return false
         }
-        
+
         // Check if Pushy.unregister() was called and APNs token was cleared
         if (PushySettings.getString(PushySettings.apnsToken) == nil) {
             return false
         }
-        
+
         // Fallback to true
         return true
     }
@@ -684,13 +741,14 @@ public class Pushy : NSObject, UNUserNotificationCenterDelegate {
     }
     
     // APNs failed to register the device for push notifications
-    @objc public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    @objc public func application(_ application: PushyApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         // Call the registration handler, if defined (pass empty string as token)
         Pushy.shared?.registrationHandler?(error, "")
     }
-    
+
     // Device received notification (legacy callback)
-    @objc public func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any]) {
+    @objc public func application(_ application: PushyApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any]) {
+        #if os(iOS)
         // App opened from notification and click listener defined?
         if (application.applicationState == UIApplication.State.inactive && Pushy.shared?.notificationClickListener != nil) {
             // Call the notification click listener
@@ -699,21 +757,30 @@ public class Pushy : NSObject, UNUserNotificationCenterDelegate {
             // Call the incoming notification handler
             Pushy.shared?.invokeNotificationHandler(userInfo, {(UIBackgroundFetchResult) in})
         }
+        #elseif os(macOS)
+        // macOS: Call the incoming notification handler
+        Pushy.shared?.invokeNotificationHandler(userInfo, {_ in})
+        #endif
     }
-    
+
     // Device received notification (new callback with completionHandler)
-    @objc public func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+    @objc public func application(_ application: PushyApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (PushyBackgroundFetchResult) -> Void) {
+        #if os(iOS)
         // App opened from notification and click listener defined?
         if (application.applicationState == UIApplication.State.inactive && Pushy.shared?.notificationClickListener != nil) {
             // Call the notification click listener
             Pushy.shared?.notificationClickListener?(userInfo)
-            
+
             // Done processing notification
             completionHandler(UIBackgroundFetchResult.newData)
         } else {
             // Call the incoming notification handler
             Pushy.shared?.invokeNotificationHandler(userInfo, completionHandler)
         }
+        #elseif os(macOS)
+        // macOS: Call the incoming notification handler
+        Pushy.shared?.invokeNotificationHandler(userInfo, completionHandler)
+        #endif
     }
 }
 

@@ -5,8 +5,14 @@
 //  Created by Pushy on 10/7/16.
 //  Copyright © 2016 Pushy. All rights reserved.
 //
+//  Modified to support macOS
 
+#if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+import Foundation
 
 class PushySwizzler {
     class func swizzleMethodImplementations(_ className: AnyObject.Type, _ methodSelector: String) {

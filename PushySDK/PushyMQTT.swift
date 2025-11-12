@@ -5,8 +5,10 @@
 //  Created by Pushy on 2/9/22.
 //  Copyright © 2022 Pushy. All rights reserved.
 //
+//  Note: MQTT Local Push Connectivity is iOS-only
+//  macOS does not support NEAppPushProvider
 
-#if canImport(CocoaMQTT)
+#if os(iOS) && canImport(CocoaMQTT)
 
 import CocoaMQTT
 import NetworkExtension

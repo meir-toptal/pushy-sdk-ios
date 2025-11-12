@@ -8,7 +8,7 @@ let cSwiftSocketPaths = ["SwiftSocket/ytcpsocket.c", "SwiftSocket/yudpsocket.c"]
 let package = Package(
   name: "Pushy",
   platforms: [
-    .iOS(.v8), .tvOS(.v13), .watchOS(.v6)
+    .iOS(.v8), .tvOS(.v13), .watchOS(.v6), .macOS(.v10_14)
   ],
   products: [
     .library(
